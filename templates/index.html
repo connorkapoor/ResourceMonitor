@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Resource Monitor — {{ hostname }}</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+<script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
+<style>
+:root {
+  --bg:     #080d1a;
+  --panel:  #0e1525;
+  --card:   #111827;
+  --card2:  #0f1829;
+  --border: #1a2840;
+  --text:   #e2e8f0;
+  --muted:  #4d6480;
+  --blue:   #3b82f6;
+  --cyan:   #06b6d4;
+  --green:  #22c55e;
+  --yellow: #f59e0b;
+  --red:    #ef4444;
+  --purple: #a855f7;
+  --orange: #f97316;
+  --pink:   #ec4899;
+  --teal:   #14b8a6;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',system-ui,sans-serif;
+  font-size:13px;line-height:1.5;
+}
+
+/* ── Header ─────────────────────────────────────────────────────── */
+.header{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:.65rem 1.25rem;
+  background:var(--panel);
+  border-bottom:1px solid var(--border);
+  position:sticky;top:0;z-index:100;gap:1rem;
+}
+.header-left{display:flex;align-items:center;gap:.75rem}
+.header-title{font-size:14px;font-weight:600;letter-spacing:-.3px}
+.header-title span{color:var(--blue)}
+.hdr-badges{display:flex;gap:1.25rem;align-items:center;flex-wrap:wrap}
+.hdr-badge{display:flex;align-items:center;gap:.35rem;color:var(--muted);font-size:11.5px}
+.hdr-badge b{color:var(--text);font-weight:500}
+.status-dot{
+  width:7px;height:7px;border-radius:50%;
+  background:var(--green);box-shadow:0 0 6px var(--green);
+  animation:pulse 2s infinite;flex-shrink:0;
+}
+.status-dot.off{background:var(--red);box-shadow:0 0 6px var(--red);animation:none}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.45}}
+.hdr-time{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ── Layout ─────────────────────────────────────────────────────── */
+.main{padding:1rem;display:flex;flex-direction:column;gap:1rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:1rem}
+.grid-2{display:grid;grid-template-columns:repeat(auto-fit,minmax(370px,1fr));gap:1rem}
+.col{display:flex;flex-direction:column;gap:1rem}
+
+/* ── Cards ───────────────────────────────────────────────────────── */
+.card{
+  background:var(--card);border:1px solid var(--border);
+  border-radius:12px;padding:1rem 1.15rem;
+  display:flex;flex-direction:column;gap:.7rem;
+  position:relative;overflow:hidden;
+}
+.card::before{
+  content:'';position:absolute;top:0;left:0;right:0;height:2px;
+  background:var(--accent,var(--blue));border-radius:12px 12px 0 0;
+}
+.card-cpu{--accent:var(--blue)}
+.card-mem{--accent:var(--purple)}
+.card-swap{--accent:var(--cyan)}
+.card-disk{--accent:var(--orange)}
+.card-net{--accent:var(--green)}
+.card-gpu{--accent:var(--red)}
+.card-sensors{--accent:var(--teal)}
+.card-fans{--accent:var(--pink)}
+
+.card-hdr{display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+.card-title{
+  font-size:10px;font-weight:700;letter-spacing:1.3px;
+  text-transform:uppercase;color:var(--muted)
+}
+.card-sub{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
+
+/* big numbers */
+.bnum{font-size:40px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-1px}
+.bnum .u{font-size:16px;font-weight:400;color:var(--muted);margin-left:1px}
+.bnum.med{font-size:28px}
+
+/* temp inline badge in CPU/GPU */
+.temp-badge{
+  display:inline-flex;align-items:center;gap:3px;
+  font-size:14px;font-weight:700;
+  padding:.2rem .5rem;border-radius:6px;
+  background:rgba(255,255,255,.04);
+  border:1px solid var(--border);
+  font-variant-numeric:tabular-nums;
+}
+
+/* progress bars */
+.bar-wrap{background:var(--card2);border-radius:6px;height:8px;overflow:hidden}
+.bar-fill{
+  height:100%;border-radius:6px;
+  transition:width .4s ease;
+  background:var(--accent,var(--blue));
+}
+.bar-fill.warn{background:var(--yellow)}
+.bar-fill.danger{background:var(--red)}
+
+/* thin bar */
+.tbar-wrap{background:var(--card2);border-radius:3px;height:5px;overflow:hidden}
+.tbar-fill{height:100%;border-radius:3px;transition:width .3s ease}
+
+/* chart area */
+.chart-wrap{position:relative;height:68px}
+
+/* CPU times strip */
+.times-strip{display:flex;height:6px;border-radius:4px;overflow:hidden;gap:1px}
+.times-seg{height:100%;transition:flex .4s ease;border-radius:2px}
+
+/* stats row */
+.srow{display:flex;gap:1rem;flex-wrap:wrap}
+.stat{display:flex;flex-direction:column;gap:2px}
+.stat-lbl{font-size:9.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
+.stat-val{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+
+/* core bars */
+.cores{display:grid;gap:3px}
+.core-row{display:flex;align-items:center;gap:5px}
+.core-lbl{font-size:9.5px;color:var(--muted);width:22px;font-variant-numeric:tabular-nums}
+.core-bwrap{flex:1;background:var(--card2);border-radius:3px;height:5px;overflow:hidden}
+.core-bfill{height:100%;border-radius:3px;background:var(--blue);transition:width .3s ease}
+.core-freq{font-size:9.5px;color:var(--muted);width:52px;text-align:right;font-variant-numeric:tabular-nums}
+
+/* net */
+.net-big{display:flex;flex-direction:column}
+.net-dir{font-size:10px;color:var(--muted);margin-bottom:1px}
+.net-val{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.net-unit{font-size:11px;color:var(--muted)}
+
+/* ── Sensor chips ────────────────────────────────────────────────── */
+.sensor-group{display:flex;flex-direction:column;gap:.4rem}
+.sensor-group-name{
+  font-size:9.5px;font-weight:700;letter-spacing:1px;
+  text-transform:uppercase;color:var(--muted);
+}
+.sensor-chips{display:flex;flex-wrap:wrap;gap:.5rem}
+.s-chip{
+  background:var(--card2);border:1px solid var(--border);
+  border-radius:8px;padding:.45rem .7rem;
+  min-width:90px;display:flex;flex-direction:column;gap:3px;
+}
+.s-chip-lbl{font-size:9.5px;color:var(--muted)}
+.s-chip-val{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
+.s-chip-sub{font-size:9px;color:var(--muted)}
+
+/* GPU layout */
+.gpu-grid{display:grid;grid-template-columns:auto 1fr;gap:1rem;align-items:start}
+.gpu-util-block{display:flex;flex-direction:column;align-items:center;gap:.25rem;min-width:80px}
+.gpu-util-ring{position:relative;width:72px;height:72px}
+.gpu-util-ring svg{transform:rotate(-90deg)}
+.gpu-ring-bg{fill:none;stroke:var(--card2);stroke-width:7}
+.gpu-ring-fg{fill:none;stroke:var(--red);stroke-width:7;stroke-linecap:round;
+             transition:stroke-dashoffset .5s ease;
+             stroke-dasharray:188.5;stroke-dashoffset:188.5}
+.gpu-ring-text{
+  position:absolute;inset:0;display:flex;align-items:center;
+  justify-content:center;font-size:16px;font-weight:700;
+  font-variant-numeric:tabular-nums;
+}
+
+/* ── Process table ───────────────────────────────────────────────── */
+.tbl-card{background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden}
+.tbl-top{
+  display:flex;align-items:center;justify-content:space-between;
+  padding:.75rem 1.15rem;border-bottom:1px solid var(--border);gap:.75rem;flex-wrap:wrap;
+}
+.tbl-title{font-size:10px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase;color:var(--muted)}
+.search{
+  background:var(--card2);border:1px solid var(--border);border-radius:6px;
+  color:var(--text);font-size:12px;padding:.3rem .6rem;outline:none;width:190px;
+  transition:border-color .2s;
+}
+.search:focus{border-color:var(--blue)}
+.search::placeholder{color:var(--muted)}
+.sort-btns{display:flex;gap:.35rem}
+.sbtn{
+  background:none;border:1px solid var(--border);border-radius:5px;
+  color:var(--muted);font-size:11px;padding:.22rem .55rem;cursor:pointer;
+  transition:all .15s;
+}
+.sbtn:hover{border-color:var(--blue);color:var(--blue)}
+.sbtn.on{border-color:var(--blue);color:var(--blue);background:rgba(59,130,246,.1)}
+.tbl-scroll{overflow-x:auto;max-height:400px;overflow-y:auto}
+table{width:100%;border-collapse:collapse;font-size:12px}
+thead{position:sticky;top:0;background:var(--panel);z-index:1}
+thead th{
+  text-align:left;padding:.55rem 1rem;color:var(--muted);font-weight:600;
+  font-size:9.5px;text-transform:uppercase;letter-spacing:.5px;
+  border-bottom:1px solid var(--border);white-space:nowrap;cursor:pointer;user-select:none;
+}
+thead th:hover{color:var(--text)}
+tbody tr{border-bottom:1px solid rgba(26,40,64,.6);transition:background .1s}
+tbody tr:hover{background:rgba(59,130,246,.04)}
+tbody td{padding:.45rem 1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.td-pid{color:var(--muted);font-variant-numeric:tabular-nums}
+.td-name{font-weight:500;max-width:200px}
+.td-num{font-variant-numeric:tabular-nums}
+.td-cpu{color:var(--blue);font-weight:600}
+.td-mem{color:var(--purple);font-weight:600}
+.st-run{color:var(--green)}.st-slp{color:var(--muted)}.st-oth{color:var(--yellow)}
+.ibar{display:inline-block;width:36px;height:3px;background:var(--card2);border-radius:2px;vertical-align:middle;margin-left:4px;overflow:hidden}
+.ibar-f{height:100%;border-radius:2px}
+
+::-webkit-scrollbar{width:5px;height:5px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+
+/* ── Terminal ────────────────────────────────────────────────────── */
+.term-btn{
+  background:none;border:1px solid var(--border);border-radius:6px;
+  color:var(--muted);font-size:11px;padding:.28rem .65rem;cursor:pointer;
+  transition:all .15s;white-space:nowrap;
+}
+.term-btn:hover,.term-btn.on{border-color:var(--green);color:var(--green);background:rgba(34,197,94,.08)}
+.term-panel{margin-top:0}
+.term-container{
+  padding:.5rem;background:#000;
+  border-radius:0 0 12px 12px;
+  height:420px;overflow:hidden;
+}
+.term-container .xterm{height:100%}
+.term-container .xterm-viewport{border-radius:0 0 10px 10px}
+</style>
+</head>
+<body>
+
+<header class="header">
+  <div class="header-left">
+    <div class="status-dot" id="dot"></div>
+    <div class="header-title">Resource Monitor &mdash; <span>{{ hostname }}</span></div>
+  </div>
+  <div class="hdr-badges">
+    <div class="hdr-badge"><span>IP</span><b>{{ ip }}</b></div>
+    <div class="hdr-badge"><span>OS</span><b>{{ os_info }}</b></div>
+    <div class="hdr-badge"><span>CPU</span><b>{{ cpu_physical }}C / {{ cpu_logical }}T</b></div>
+    <div class="hdr-badge"><span>RAM</span><b id="h-ram">—</b></div>
+    <div class="hdr-badge"><span>Up</span><b id="h-uptime">—</b></div>
+    <div class="hdr-time" id="h-time">—</div>
+    <button class="term-btn" id="term-btn" onclick="termToggle()">Terminal</button>
+  </div>
+</header>
+
+<div class="main">
+
+<!-- ── Row 1: CPU | Memory | Swap+Disk ─────────────────────────── -->
+<div class="grid">
+
+  <!-- CPU -->
+  <div class="card card-cpu" style="grid-column:span 2;max-width:100%">
+    <div class="card-hdr">
+      <span class="card-title">CPU</span>
+      <span class="card-sub">{{ cpu_model }}</span>
+    </div>
+    <div style="display:flex;align-items:flex-end;gap:1.5rem;flex-wrap:wrap">
+      <div>
+        <div class="bnum" id="cpu-pct">—<span class="u">%</span></div>
+      </div>
+      <div id="cpu-temp-wrap" style="margin-bottom:4px;display:none">
+        <div class="stat-lbl">Package Temp</div>
+        <div class="temp-badge" id="cpu-temp">—</div>
+      </div>
+      <div class="srow" style="margin-bottom:4px;flex:1">
+        <div class="stat"><div class="stat-lbl">Freq</div><div class="stat-val" id="cpu-freq">—</div></div>
+        <div class="stat"><div class="stat-lbl">User</div><div class="stat-val" id="ct-user">—</div></div>
+        <div class="stat"><div class="stat-lbl">System</div><div class="stat-val" id="ct-sys">—</div></div>
+        <div class="stat"><div class="stat-lbl">I/O Wait</div><div class="stat-val" id="ct-iowait">—</div></div>
+        <div class="stat"><div class="stat-lbl">Idle</div><div class="stat-val" id="ct-idle">—</div></div>
+        <div class="stat"><div class="stat-lbl">Load 1m</div><div class="stat-val" id="load1">—</div></div>
+        <div class="stat"><div class="stat-lbl">Load 5m</div><div class="stat-val" id="load5">—</div></div>
+        <div class="stat"><div class="stat-lbl">Load 15m</div><div class="stat-val" id="load15">—</div></div>
+      </div>
+    </div>
+    <!-- CPU times color strip -->
+    <div>
+      <div class="stat-lbl" style="margin-bottom:4px">CPU Time Distribution</div>
+      <div class="times-strip" id="times-strip">
+        <div class="times-seg" id="ts-user" style="background:var(--blue);flex:3"></div>
+        <div class="times-seg" id="ts-sys"  style="background:var(--purple);flex:1"></div>
+        <div class="times-seg" id="ts-io"   style="background:var(--yellow);flex:.5"></div>
+        <div class="times-seg" id="ts-idle" style="background:var(--card2);flex:95.5"></div>
+      </div>
+      <div style="display:flex;gap:.75rem;margin-top:4px">
+        <span style="font-size:9.5px;color:var(--blue)">■ User</span>
+        <span style="font-size:9.5px;color:var(--purple)">■ System</span>
+        <span style="font-size:9.5px;color:var(--yellow)">■ I/O Wait</span>
+        <span style="font-size:9.5px;color:var(--muted)">■ Idle</span>
+      </div>
+    </div>
+    <div class="chart-wrap"><canvas id="cpu-chart"></canvas></div>
+    <div class="cores" id="cores" style="column-count:2;column-gap:.5rem;display:block"></div>
+  </div>
+
+  <!-- Memory -->
+  <div class="card card-mem">
+    <div class="card-hdr">
+      <span class="card-title">Memory</span>
+      <span class="card-sub" id="mem-total-lbl">{{ (total_mem/1073741824)|round(1) }} GB</span>
+    </div>
+    <div style="display:flex;align-items:flex-end;gap:1.5rem;flex-wrap:wrap">
+      <div class="bnum" id="mem-pct">—<span class="u">%</span></div>
+      <div class="srow" style="margin-bottom:4px">
+        <div class="stat"><div class="stat-lbl">Used</div><div class="stat-val" id="mem-used">—</div></div>
+        <div class="stat"><div class="stat-lbl">Available</div><div class="stat-val" id="mem-avail">—</div></div>
+        <div class="stat"><div class="stat-lbl">Cached</div><div class="stat-val" id="mem-cached">—</div></div>
+        <div class="stat"><div class="stat-lbl">Buffers</div><div class="stat-val" id="mem-buf">—</div></div>
+      </div>
+    </div>
+    <div class="bar-wrap" style="height:10px"><div class="bar-fill" id="mem-bar" style="width:0%;--accent:var(--purple)"></div></div>
+    <div class="chart-wrap"><canvas id="mem-chart"></canvas></div>
+  </div>
+
+  <!-- Swap + Disk column -->
+  <div class="col">
+    <div class="card card-swap">
+      <div class="card-hdr">
+        <span class="card-title">Swap</span>
+        <span class="card-sub" id="swap-total-lbl">—</span>
+      </div>
+      <div class="bnum med" id="swap-pct">—<span class="u">%</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="swap-bar" style="width:0%;--accent:var(--cyan)"></div></div>
+      <div class="srow">
+        <div class="stat"><div class="stat-lbl">Used</div><div class="stat-val" id="swap-used">—</div></div>
+        <div class="stat"><div class="stat-lbl">Free</div><div class="stat-val" id="swap-free">—</div></div>
+      </div>
+    </div>
+    <div class="card card-disk">
+      <div class="card-hdr">
+        <span class="card-title">Disk /</span>
+        <span class="card-sub" id="disk-total-lbl">—</span>
+      </div>
+      <div class="bnum med" id="disk-pct">—<span class="u">%</span></div>
+      <div class="bar-wrap"><div class="bar-fill" id="disk-bar" style="width:0%;--accent:var(--orange)"></div></div>
+      <div class="srow">
+        <div class="stat"><div class="stat-lbl">Used</div><div class="stat-val" id="disk-used">—</div></div>
+        <div class="stat"><div class="stat-lbl">Free</div><div class="stat-val" id="disk-free">—</div></div>
+        <div class="stat"><div class="stat-lbl">Read</div><div class="stat-val" id="disk-read">—</div></div>
+        <div class="stat"><div class="stat-lbl">Write</div><div class="stat-val" id="disk-write">—</div></div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- .grid -->
+
+<!-- ── Row 2: Network | GPU ─────────────────────────────────────── -->
+<div class="grid-2">
+
+  <!-- Network -->
+  <div class="card card-net">
+    <div class="card-hdr">
+      <span class="card-title">Network</span>
+      <span class="card-sub" id="net-totals">—</span>
+    </div>
+    <div style="display:flex;gap:2.5rem;align-items:flex-start;flex-wrap:wrap">
+      <div class="net-big">
+        <div class="net-dir">↓ Download</div>
+        <div><span class="net-val" id="net-recv-v">—</span>&nbsp;<span class="net-unit" id="net-recv-u">MB/s</span></div>
+      </div>
+      <div class="net-big">
+        <div class="net-dir">↑ Upload</div>
+        <div><span class="net-val" id="net-sent-v">—</span>&nbsp;<span class="net-unit" id="net-sent-u">MB/s</span></div>
+      </div>
+      <div class="srow" style="flex:1;align-self:flex-end">
+        <div class="stat"><div class="stat-lbl">Total Recv</div><div class="stat-val" id="net-tr">—</div></div>
+        <div class="stat"><div class="stat-lbl">Total Sent</div><div class="stat-val" id="net-ts">—</div></div>
+        <div class="stat"><div class="stat-lbl">Errors In</div><div class="stat-val" id="net-ei">0</div></div>
+        <div class="stat"><div class="stat-lbl">Drops In</div><div class="stat-val" id="net-di">0</div></div>
+      </div>
+    </div>
+    <div class="chart-wrap" style="height:80px"><canvas id="net-chart"></canvas></div>
+  </div>
+
+  <!-- GPU -->
+  <div class="card card-gpu" id="gpu-card" style="display:none">
+    <div class="card-hdr">
+      <span class="card-title">GPU</span>
+      <span class="card-sub" id="gpu-name">—</span>
+    </div>
+    <div class="gpu-grid">
+      <!-- Ring gauge -->
+      <div class="gpu-util-block">
+        <div class="gpu-util-ring">
+          <svg width="72" height="72" viewBox="0 0 72 72">
+            <circle class="gpu-ring-bg" cx="36" cy="36" r="30"/>
+            <circle class="gpu-ring-fg" id="gpu-ring" cx="36" cy="36" r="30"/>
+          </svg>
+          <div class="gpu-ring-text" id="gpu-util-txt">—%</div>
+        </div>
+        <div class="stat-lbl">GPU Util</div>
+      </div>
+      <!-- Right side -->
+      <div style="display:flex;flex-direction:column;gap:.6rem">
+        <div id="gpu-mem-section">
+          <div style="display:flex;justify-content:space-between;margin-bottom:3px">
+            <span class="stat-lbl">VRAM</span>
+            <span class="stat-lbl" id="gpu-mem-lbl">—</span>
+          </div>
+          <div class="bar-wrap" style="height:8px"><div class="bar-fill" id="gpu-mem-bar" style="width:0%;--accent:var(--red)"></div></div>
+        </div>
+        <div class="srow">
+          <div class="stat"><div class="stat-lbl">Temperature</div><div class="stat-val" id="gpu-temp">—</div></div>
+          <div class="stat"><div class="stat-lbl">Power</div><div class="stat-val" id="gpu-power">—</div></div>
+          <div class="stat"><div class="stat-lbl">GPU Clock</div><div class="stat-val" id="gpu-clock">—</div></div>
+          <div class="stat" id="gpu-memclk-s"><div class="stat-lbl">Mem Clock</div><div class="stat-val" id="gpu-memclk">—</div></div>
+          <div class="stat" id="gpu-fan-s"><div class="stat-lbl">Fan</div><div class="stat-val" id="gpu-fan">—</div></div>
+          <div class="stat"><div class="stat-lbl">Driver</div><div class="stat-val" id="gpu-driver">—</div></div>
+        </div>
+      </div>
+    </div>
+    <div class="chart-wrap"><canvas id="gpu-chart"></canvas></div>
+    <!-- Power history -->
+    <div id="gpu-power-section" style="display:none">
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:3px;margin-top:.25rem">
+        <span class="stat-lbl">Power Draw History</span>
+        <span style="font-size:10px;color:var(--muted)" id="gpu-pow-stats">—</span>
+      </div>
+      <div class="chart-wrap" style="height:60px"><canvas id="gpu-power-chart"></canvas></div>
+      <div style="display:flex;gap:1rem;margin-top:.4rem">
+        <div class="stat"><div class="stat-lbl">Current</div><div class="stat-val" id="gpw-cur">—</div></div>
+        <div class="stat"><div class="stat-lbl">Session Min</div><div class="stat-val" id="gpw-min">—</div></div>
+        <div class="stat"><div class="stat-lbl">Session Avg</div><div class="stat-val" id="gpw-avg">—</div></div>
+        <div class="stat"><div class="stat-lbl">Session Max</div><div class="stat-val" id="gpw-max">—</div></div>
+      </div>
+    </div>
+  </div>
+
+</div><!-- .grid-2 -->
+
+<!-- ── Row 3: Sensors ────────────────────────────────────────────── -->
+<div class="card card-sensors" id="sensors-card" style="display:none">
+  <div class="card-hdr">
+    <span class="card-title">Sensors &amp; Temperatures</span>
+    <span class="card-sub" id="sensors-sub">—</span>
+  </div>
+  <div style="display:flex;flex-direction:column;gap:1rem" id="sensors-body">
+    <!-- populated by JS -->
+  </div>
+</div>
+
+<!-- ── Row 4: Process table ──────────────────────────────────────── -->
+<div class="tbl-card">
+  <div class="tbl-top">
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <span class="tbl-title">Processes</span>
+      <input class="search" id="proc-search" type="text" placeholder="Filter by name…">
+    </div>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <div class="sort-btns">
+        <button class="sbtn on" id="sb-cpu" onclick="setSort('cpu')">CPU</button>
+        <button class="sbtn"    id="sb-mem" onclick="setSort('mem')">Memory</button>
+      </div>
+      <span class="stat-lbl" id="proc-count">—</span>
+    </div>
+  </div>
+  <div class="tbl-scroll">
+    <table>
+      <thead><tr>
+        <th style="width:60px">PID</th>
+        <th style="min-width:170px">Name</th>
+        <th style="width:95px">CPU %</th>
+        <th style="width:90px">Memory</th>
+        <th style="width:80px">Mem %</th>
+        <th style="width:75px">Threads</th>
+        <th style="width:90px">Status</th>
+        <th style="width:100px">User</th>
+      </tr></thead>
+      <tbody id="proc-tbody"><tr><td colspan="8" style="text-align:center;padding:1.5rem;color:var(--muted)">Loading…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ── Terminal ───────────────────────────────────────────────── -->
+<div class="tbl-card term-panel" id="term-panel" style="display:none">
+  <div class="tbl-top">
+    <span class="tbl-title">Terminal</span>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <span id="term-status" style="font-size:11px;color:var(--muted)">Disconnected</span>
+      <button class="sbtn" onclick="termToggle()">Close</button>
+    </div>
+  </div>
+  <div class="term-container" id="term-container"></div>
+</div>
+
+</div><!-- .main -->
+
+<script>
+const HIST = 60;
+const mkArr = () => Array(HIST).fill(0);
+let sortKey = 'cpu', procData = [], filterTxt = '';
+
+// ── Charts ──────────────────────────────────────────────────────
+function mkChart(id, color, yMax = 100) {
+  const canvas = document.getElementById(id);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 0, 70);
+  g.addColorStop(0, color + '55'); g.addColorStop(1, color + '00');
+  return new Chart(ctx, {
+    type: 'line',
+    data: { labels: Array(HIST).fill(''), datasets: [{
+      data: mkArr(), borderColor: color, backgroundColor: g,
+      borderWidth: 2, tension: .4, fill: true, pointRadius: 0
+    }]},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      animation: { duration: 200 },
+      plugins: { legend: { display: false }, tooltip: { enabled: false } },
+      scales: { x: { display: false }, y: { display: false, min: 0, max: yMax } }
+    }
+  });
+}
+
+function mkDual(id, c1, c2) {
+  const canvas = document.getElementById(id);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  const g1 = ctx.createLinearGradient(0,0,0,80); g1.addColorStop(0,c1+'44'); g1.addColorStop(1,c1+'00');
+  const g2 = ctx.createLinearGradient(0,0,0,80); g2.addColorStop(0,c2+'44'); g2.addColorStop(1,c2+'00');
+  return new Chart(ctx, {
+    type: 'line',
+    data: { labels: Array(HIST).fill(''), datasets: [
+      { data: mkArr(), borderColor: c1, backgroundColor: g1, borderWidth: 2, tension: .4, fill: true, pointRadius: 0 },
+      { data: mkArr(), borderColor: c2, backgroundColor: g2, borderWidth: 2, tension: .4, fill: true, pointRadius: 0 }
+    ]},
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      animation: { duration: 200 },
+      plugins: { legend: { display: false }, tooltip: { enabled: false } },
+      scales: { x: { display: false }, y: { display: false, min: 0 } }
+    }
+  });
+}
+
+const C = {
+  cpu: mkChart('cpu-chart', '#3b82f6'),
+  mem: mkChart('mem-chart', '#a855f7'),
+  net: mkDual('net-chart', '#22c55e', '#3b82f6'),
+  gpu: mkChart('gpu-chart', '#ef4444'),
+  gpuPow: mkChart('gpu-power-chart', '#f97316', 30),
+};
+
+const hCpu = mkArr(), hMem = mkArr(), hNetR = mkArr(), hNetS = mkArr(), hGpu = mkArr(), hGpuPow = mkArr();
+let gpwMin = Infinity, gpwMax = -Infinity, gpwSum = 0, gpwCount = 0;
+
+function pushLine(chart, hist, val, idx = 0) {
+  hist.push(val); if (hist.length > HIST) hist.shift();
+  chart.data.datasets[idx].data = [...hist];
+  chart.update('none');
+}
+
+// ── Formatters ───────────────────────────────────────────────────
+function fmtB(b, d = 1) {
+  if (b < 1024) return b.toFixed(0) + ' B';
+  if (b < 1048576) return (b/1024).toFixed(d) + ' KB';
+  if (b < 1073741824) return (b/1048576).toFixed(d) + ' MB';
+  return (b/1073741824).toFixed(d) + ' GB';
+}
+function fmtRate(bps) {
+  if (bps < 1024) return [bps.toFixed(0), 'B/s'];
+  if (bps < 1048576) return [(bps/1024).toFixed(1), 'KB/s'];
+  if (bps < 1073741824) return [(bps/1048576).toFixed(1), 'MB/s'];
+  return [(bps/1073741824).toFixed(2), 'GB/s'];
+}
+function fmtUp(s) {
+  const d = Math.floor(s/86400), h = Math.floor((s%86400)/3600), m = Math.floor((s%3600)/60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m ${Math.floor(s%60)}s`;
+}
+function barCls(p) { return p > 85 ? 'danger' : p > 65 ? 'warn' : ''; }
+function setBar(el, pct) { el.style.width = pct + '%'; el.className = 'bar-fill ' + barCls(pct); }
+
+function tempColor(cur, high, crit) {
+  const limit = crit || high;
+  if (limit) {
+    const r = cur / limit;
+    if (r > .85) return 'var(--red)';
+    if (r > .65) return 'var(--yellow)';
+    return 'var(--green)';
+  }
+  if (cur > 85) return 'var(--red)';
+  if (cur > 65) return 'var(--yellow)';
+  return 'var(--green)';
+}
+
+// ── Core bars ────────────────────────────────────────────────────
+let coresBuilt = false;
+function buildCores(n) {
+  const el = document.getElementById('cores');
+  el.innerHTML = '';
+  el.style.display = 'grid';
+  el.style.gridTemplateColumns = n > 10 ? '1fr 1fr' : '1fr';
+  for (let i = 0; i < n; i++) {
+    const row = document.createElement('div');
+    row.className = 'core-row';
+    row.innerHTML = `<span class="core-lbl">C${i}</span>
+      <div class="core-bwrap"><div class="core-bfill" id="cf-${i}" style="width:0%"></div></div>
+      <span class="core-freq" id="cfq-${i}">—</span>`;
+    el.appendChild(row);
+  }
+  coresBuilt = true;
+}
+
+function updateCores(cores, freqs) {
+  if (!coresBuilt) buildCores(cores.length);
+  cores.forEach((p, i) => {
+    const f = document.getElementById(`cf-${i}`);
+    const fq = document.getElementById(`cfq-${i}`);
+    if (f) { f.style.width = p + '%'; f.style.background = p > 85 ? 'var(--red)' : p > 65 ? 'var(--yellow)' : 'var(--blue)'; }
+    if (fq) fq.textContent = freqs ? (freqs[i]/1000).toFixed(1) + ' GHz' : p.toFixed(0) + '%';
+  });
+}
+
+// ── GPU ring ─────────────────────────────────────────────────────
+function setRing(pct) {
+  const circ = 188.5;
+  document.getElementById('gpu-ring').style.strokeDashoffset = circ - (circ * pct / 100);
+  document.getElementById('gpu-util-txt').textContent = pct.toFixed(0) + '%';
+}
+
+// ── Sensor chips ─────────────────────────────────────────────────
+let sensorsRendered = false;
+let sensorRenderTimer = 0;
+
+function renderSensors(temps, fans, battery) {
+  const card = document.getElementById('sensors-card');
+  const body = document.getElementById('sensors-body');
+  const hasTemps = temps && Object.keys(temps).length > 0;
+  const hasFans = fans && Object.keys(fans).some(k => fans[k].length > 0);
+  const hasBat = !!battery;
+
+  if (!hasTemps && !hasFans && !hasBat) { card.style.display = 'none'; return; }
+  card.style.display = '';
+
+  // Count total sensor readings
+  let total = 0;
+  if (hasTemps) Object.values(temps).forEach(a => total += a.length);
+  document.getElementById('sensors-sub').textContent = `${total} readings`;
+
+  // Throttle full re-render to every 5 seconds (values update via DOM)
+  const now = Date.now();
+  if (sensorsRendered && now - sensorRenderTimer < 5000) {
+    // Just update values
+    if (hasTemps) {
+      Object.entries(temps).forEach(([group, entries]) => {
+        entries.forEach((e, i) => {
+          const el = document.getElementById(`sc-${group}-${i}`);
+          if (el) {
+            const color = tempColor(e.current, e.high, e.critical);
+            el.style.color = color;
+            el.textContent = e.current + '°C';
+          }
+        });
+      });
+    }
+    if (hasFans) {
+      Object.entries(fans).forEach(([group, entries]) => {
+        entries.forEach((e, i) => {
+          const el = document.getElementById(`sf-${group}-${i}`);
+          if (el) el.textContent = e.rpm.toFixed(0) + ' RPM';
+        });
+      });
+    }
+    return;
+  }
+
+  // Full render
+  sensorRenderTimer = now;
+  sensorsRendered = true;
+  let html = '';
+
+  if (hasTemps) {
+    Object.entries(temps).forEach(([group, entries]) => {
+      html += `<div class="sensor-group">
+        <div class="sensor-group-name">${group}</div>
+        <div class="sensor-chips">`;
+      entries.forEach((e, i) => {
+        const color = tempColor(e.current, e.high, e.critical);
+        const limit = e.critical || e.high || 100;
+        const pct = Math.min(e.current / limit * 100, 100);
+        html += `<div class="s-chip">
+          <div class="s-chip-lbl">${e.label}</div>
+          <div class="s-chip-val" id="sc-${group}-${i}" style="color:${color}">${e.current}°C</div>
+          ${e.critical || e.high ? `<div class="s-chip-sub">max ${e.critical || e.high}°C</div>` : ''}
+          <div class="tbar-wrap" style="margin-top:3px">
+            <div class="tbar-fill" style="width:${pct}%;background:${color}"></div>
+          </div>
+        </div>`;
+      });
+      html += `</div></div>`;
+    });
+  }
+
+  if (hasFans) {
+    html += `<div class="sensor-group">
+      <div class="sensor-group-name">Fans</div>
+      <div class="sensor-chips">`;
+    Object.entries(fans).forEach(([group, entries]) => {
+      entries.forEach((e, i) => {
+        html += `<div class="s-chip">
+          <div class="s-chip-lbl">${e.label}</div>
+          <div class="s-chip-val" id="sf-${group}-${i}" style="color:var(--cyan)">${e.rpm.toFixed(0)} <span style="font-size:11px;color:var(--muted)">RPM</span></div>
+        </div>`;
+      });
+    });
+    html += `</div></div>`;
+  }
+
+  if (hasBat) {
+    const bc = battery.percent > 30 ? 'var(--green)' : battery.percent > 15 ? 'var(--yellow)' : 'var(--red)';
+    const bst = battery.power_plugged ? '⚡ Charging' : '🔋 Discharging';
+    let btime = '';
+    if (battery.secsleft > 0) {
+      const bh = Math.floor(battery.secsleft / 3600), bm = Math.floor((battery.secsleft % 3600) / 60);
+      btime = `${bh}h ${bm}m remaining`;
+    }
+    html += `<div class="sensor-group">
+      <div class="sensor-group-name">Battery</div>
+      <div class="sensor-chips">
+        <div class="s-chip">
+          <div class="s-chip-lbl">${bst}</div>
+          <div class="s-chip-val" style="color:${bc}">${battery.percent}%</div>
+          ${btime ? `<div class="s-chip-sub">${btime}</div>` : ''}
+          <div class="tbar-wrap" style="margin-top:3px">
+            <div class="tbar-fill" style="width:${battery.percent}%;background:${bc}"></div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  body.innerHTML = html;
+}
+
+// ── Main update ──────────────────────────────────────────────────
+let maxNet = 1048576;
+
+function update(d) {
+  // Header
+  document.getElementById('h-ram').textContent = fmtB(d.mem.total);
+  document.getElementById('h-uptime').textContent = fmtUp(d.uptime);
+  document.getElementById('h-time').textContent = new Date().toLocaleTimeString();
+
+  // CPU
+  const cp = d.cpu.pct;
+  document.getElementById('cpu-pct').innerHTML = `${cp.toFixed(0)}<span class="u">%</span>`;
+  if (d.cpu.freq) document.getElementById('cpu-freq').textContent = (d.cpu.freq/1000).toFixed(2) + ' GHz';
+  document.getElementById('load1').textContent = d.load[0].toFixed(2);
+  document.getElementById('load5').textContent = d.load[1].toFixed(2);
+  document.getElementById('load15').textContent = d.load[2].toFixed(2);
+
+  if (d.cpu.times) {
+    const t = d.cpu.times;
+    document.getElementById('ct-user').textContent = t.user.toFixed(1) + '%';
+    document.getElementById('ct-sys').textContent = t.system.toFixed(1) + '%';
+    document.getElementById('ct-iowait').textContent = t.iowait.toFixed(1) + '%';
+    document.getElementById('ct-idle').textContent = t.idle.toFixed(1) + '%';
+    document.getElementById('ts-user').style.flex = t.user;
+    document.getElementById('ts-sys').style.flex = t.system;
+    document.getElementById('ts-io').style.flex = Math.max(t.iowait, 0.01);
+    document.getElementById('ts-idle').style.flex = Math.max(t.idle, 0.01);
+  }
+
+  // CPU temp
+  if (d.cpu.temp !== null && d.cpu.temp !== undefined) {
+    document.getElementById('cpu-temp-wrap').style.display = '';
+    const tc = tempColor(d.cpu.temp, null, null);
+    document.getElementById('cpu-temp').style.color = tc;
+    document.getElementById('cpu-temp').style.borderColor = tc + '66';
+    document.getElementById('cpu-temp').textContent = d.cpu.temp.toFixed(1) + '°C';
+  }
+
+  hCpu.push(cp); if (hCpu.length > HIST) hCpu.shift();
+  C.cpu.data.datasets[0].data = [...hCpu]; C.cpu.update('none');
+  updateCores(d.cpu.cores, d.cpu.freq_per);
+
+  // Memory
+  document.getElementById('mem-pct').innerHTML = `${d.mem.pct.toFixed(0)}<span class="u">%</span>`;
+  document.getElementById('mem-used').textContent = fmtB(d.mem.used, 2);
+  document.getElementById('mem-avail').textContent = fmtB(d.mem.available, 2);
+  document.getElementById('mem-cached').textContent = fmtB(d.mem.cached, 2);
+  document.getElementById('mem-buf').textContent = fmtB(d.mem.buffers, 2);
+  setBar(document.getElementById('mem-bar'), d.mem.pct);
+  hMem.push(d.mem.pct); if (hMem.length > HIST) hMem.shift();
+  C.mem.data.datasets[0].data = [...hMem]; C.mem.update('none');
+
+  // Swap
+  document.getElementById('swap-total-lbl').textContent = fmtB(d.swap.total);
+  document.getElementById('swap-pct').innerHTML = `${d.swap.pct.toFixed(0)}<span class="u">%</span>`;
+  document.getElementById('swap-used').textContent = fmtB(d.swap.used);
+  document.getElementById('swap-free').textContent = fmtB(d.swap.total - d.swap.used);
+  setBar(document.getElementById('swap-bar'), d.swap.pct);
+
+  // Disk
+  document.getElementById('disk-total-lbl').textContent = fmtB(d.disk.total);
+  document.getElementById('disk-pct').innerHTML = `${d.disk.pct.toFixed(0)}<span class="u">%</span>`;
+  document.getElementById('disk-used').textContent = fmtB(d.disk.used);
+  document.getElementById('disk-free').textContent = fmtB(d.disk.free);
+  document.getElementById('disk-read').textContent = fmtRate(d.disk.read_rate).join(' ');
+  document.getElementById('disk-write').textContent = fmtRate(d.disk.write_rate).join(' ');
+  setBar(document.getElementById('disk-bar'), d.disk.pct);
+
+  // Network
+  const [rv, ru] = fmtRate(d.net.recv_rate);
+  const [sv, su] = fmtRate(d.net.sent_rate);
+  document.getElementById('net-recv-v').textContent = rv;
+  document.getElementById('net-recv-u').textContent = ru;
+  document.getElementById('net-sent-v').textContent = sv;
+  document.getElementById('net-sent-u').textContent = su;
+  document.getElementById('net-tr').textContent = fmtB(d.net.total_recv);
+  document.getElementById('net-ts').textContent = fmtB(d.net.total_sent);
+  document.getElementById('net-ei').textContent = d.net.errin || 0;
+  document.getElementById('net-di').textContent = d.net.dropin || 0;
+  const nm = Math.max(maxNet, d.net.recv_rate, d.net.sent_rate) * 1.2;
+  maxNet = nm;
+  C.net.options.scales.y.max = nm;
+  hNetR.push(d.net.recv_rate); if (hNetR.length > HIST) hNetR.shift();
+  hNetS.push(d.net.sent_rate); if (hNetS.length > HIST) hNetS.shift();
+  C.net.data.datasets[0].data = [...hNetR];
+  C.net.data.datasets[1].data = [...hNetS];
+  C.net.update('none');
+
+  // GPU
+  if (d.gpu && d.gpu.length > 0) {
+    const g = d.gpu[0];
+    document.getElementById('gpu-card').style.display = '';
+    document.getElementById('gpu-name').textContent = g.name;
+    document.getElementById('gpu-driver').textContent = g.driver || '—';
+    setRing(g.util);
+    document.getElementById('gpu-temp').textContent = g.temp !== null ? g.temp + '°C' : '—';
+    document.getElementById('gpu-temp').style.color = g.temp !== null ? tempColor(g.temp, 85, 95) : '';
+    document.getElementById('gpu-power').textContent = g.power !== null
+      ? g.power.toFixed(1) + 'W' + (g.power_limit ? ` / ${g.power_limit.toFixed(0)}W` : '') : '—';
+    document.getElementById('gpu-clock').textContent = g.clock_gpu !== null ? g.clock_gpu.toFixed(0) + ' MHz' : '—';
+    if (g.clock_mem !== null) {
+      document.getElementById('gpu-memclk').textContent = g.clock_mem.toFixed(0) + ' MHz';
+    } else {
+      document.getElementById('gpu-memclk-s').style.display = 'none';
+    }
+    if (g.fan !== null) {
+      document.getElementById('gpu-fan').textContent = g.fan.toFixed(0) + '%';
+    } else {
+      document.getElementById('gpu-fan-s').style.display = 'none';
+    }
+    if (g.mem_percent !== null) {
+      document.getElementById('gpu-mem-lbl').textContent = fmtB(g.mem_used * 1048576) + ' / ' + fmtB(g.mem_total * 1048576);
+      setBar(document.getElementById('gpu-mem-bar'), g.mem_percent);
+    } else {
+      document.getElementById('gpu-mem-section').style.display = 'none';
+    }
+    hGpu.push(g.util); if (hGpu.length > HIST) hGpu.shift();
+    C.gpu.data.datasets[0].data = [...hGpu]; C.gpu.update('none');
+
+    if (g.power !== null) {
+      document.getElementById('gpu-power-section').style.display = '';
+      gpwMin = Math.min(gpwMin, g.power);
+      gpwMax = Math.max(gpwMax, g.power);
+      gpwSum += g.power; gpwCount++;
+      const gpwAvg = gpwSum / gpwCount;
+      document.getElementById('gpw-cur').textContent = g.power.toFixed(1) + ' W';
+      document.getElementById('gpw-min').textContent = gpwMin.toFixed(1) + ' W';
+      document.getElementById('gpw-avg').textContent = gpwAvg.toFixed(1) + ' W';
+      document.getElementById('gpw-max').textContent = gpwMax.toFixed(1) + ' W';
+      document.getElementById('gpu-pow-stats').textContent =
+        `last ${Math.min(gpwCount, HIST)}s of data`;
+      hGpuPow.push(g.power); if (hGpuPow.length > HIST) hGpuPow.shift();
+      C.gpuPow.options.scales.y.max = Math.max(gpwMax * 1.3, g.power * 1.3, 5);
+      C.gpuPow.data.datasets[0].data = [...hGpuPow]; C.gpuPow.update('none');
+    }
+  }
+
+  // Sensors
+  renderSensors(d.temps, d.fans, d.battery);
+}
+
+// ── SSE ──────────────────────────────────────────────────────────
+let es;
+function connect() {
+  if (es) es.close();
+  es = new EventSource('/stream');
+  es.onopen = () => { document.getElementById('dot').className = 'status-dot'; };
+  es.onmessage = e => { try { update(JSON.parse(e.data)); } catch(_){} };
+  es.onerror = () => {
+    document.getElementById('dot').className = 'status-dot off';
+    es.close(); setTimeout(connect, 3000);
+  };
+}
+connect();
+
+// ── Process table ────────────────────────────────────────────────
+function setSort(k) {
+  sortKey = k;
+  document.getElementById('sb-cpu').className = 'sbtn' + (k === 'cpu' ? ' on' : '');
+  document.getElementById('sb-mem').className = 'sbtn' + (k === 'mem' ? ' on' : '');
+  renderProcs();
+}
+document.getElementById('proc-search').addEventListener('input', e => {
+  filterTxt = e.target.value.toLowerCase(); renderProcs();
+});
+
+function stCls(s) {
+  if (s === 'running') return 'st-run';
+  if (s === 'sleeping' || s === 'disk-sleep') return 'st-slp';
+  return 'st-oth';
+}
+
+function renderProcs() {
+  let data = [...procData];
+  if (filterTxt) data = data.filter(p => p.name.toLowerCase().includes(filterTxt));
+  data.sort((a,b) => sortKey === 'cpu' ? b.cpu - a.cpu : b.mem_pct - a.mem_pct);
+  document.getElementById('proc-count').textContent = `${data.length} processes`;
+  const tbody = document.getElementById('proc-tbody');
+  if (!data.length) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:1.5rem;color:var(--muted)">No processes</td></tr>';
+    return;
+  }
+  tbody.innerHTML = data.slice(0, 50).map(p => {
+    const cb = `<span class="ibar"><span class="ibar-f" style="width:${Math.min(p.cpu,100)}%;background:var(--blue)"></span></span>`;
+    const mb = `<span class="ibar"><span class="ibar-f" style="width:${Math.min(p.mem_pct*5,100)}%;background:var(--purple)"></span></span>`;
+    return `<tr>
+      <td class="td-pid">${p.pid}</td>
+      <td class="td-name" title="${p.name}">${p.name}</td>
+      <td class="td-cpu td-num">${p.cpu.toFixed(1)}%${cb}</td>
+      <td class="td-num">${p.mem_mb} MB</td>
+      <td class="td-mem td-num">${p.mem_pct.toFixed(1)}%${mb}</td>
+      <td class="td-num">${p.threads}</td>
+      <td class="${stCls(p.status)}">${p.status}</td>
+      <td class="td-num" style="color:var(--muted)">${p.user}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function fetchProcs() {
+  try { procData = await (await fetch('/processes')).json(); renderProcs(); } catch(_){}
+}
+fetchProcs();
+setInterval(fetchProcs, 3000);
+
+// ── Terminal ──────────────────────────────────────────────────────
+let term = null, fitAddon = null, termWs = null, termOpen = false;
+
+function termToggle() {
+  const panel = document.getElementById('term-panel');
+  const btn = document.getElementById('term-btn');
+  termOpen = !termOpen;
+  panel.style.display = termOpen ? '' : 'none';
+  btn.classList.toggle('on', termOpen);
+  if (termOpen) {
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (!term) {
+      term = new Terminal({
+        theme: {
+          background: '#000000', foreground: '#e2e8f0',
+          cursor: '#3b82f6', selectionBackground: 'rgba(59,130,246,0.3)',
+          black: '#1e2030', brightBlack: '#4d6480',
+        },
+        fontFamily: "'SF Mono','Cascadia Code','Fira Code',Menlo,monospace",
+        fontSize: 13, lineHeight: 1.3, cursorBlink: true,
+      });
+      fitAddon = new FitAddon.FitAddon();
+      term.loadAddon(fitAddon);
+      term.open(document.getElementById('term-container'));
+      fitAddon.fit();
+      window.addEventListener('resize', () => { if (fitAddon && termOpen) fitAddon.fit(); });
+      term.onData(data => { if (termWs && termWs.readyState === 1) termWs.send(data); });
+      term.onResize(({ cols, rows }) => {
+        if (termWs && termWs.readyState === 1)
+          termWs.send(JSON.stringify({ type: 'resize', cols, rows }));
+      });
+    }
+    termConnect();
+  } else {
+    if (termWs) { termWs.close(); termWs = null; }
+  }
+}
+
+function termConnect() {
+  if (termWs && termWs.readyState < 2) return;
+  setTermStatus('Connecting…', 'var(--yellow)');
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  termWs = new WebSocket(`${proto}://${location.host}/terminal`);
+  termWs.onopen = () => {
+    setTermStatus('Connected', 'var(--green)');
+    fitAddon.fit();
+    const d = fitAddon.proposeDimensions();
+    if (d) termWs.send(JSON.stringify({ type: 'resize', cols: d.cols, rows: d.rows }));
+  };
+  termWs.onmessage = e => { term.write(e.data); };
+  termWs.onclose = () => { setTermStatus('Disconnected', 'var(--muted)'); };
+}
+
+function setTermStatus(msg, color) {
+  const el = document.getElementById('term-status');
+  el.textContent = msg; el.style.color = color;
+}
+</script>
+</body>
+</html>
